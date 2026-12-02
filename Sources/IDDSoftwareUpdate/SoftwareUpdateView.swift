@@ -56,7 +56,9 @@ fileprivate extension View {
 }
 
 public struct SoftwareUpdateView: View {
+    @Environment(\.openURL) private var openURL
     @Perception.Bindable var store: StoreOf<SoftwareUpdate>
+    @Dependency(\.softwareUpdateConfig) var softwareUpdateConfig
     @Dependency(\.softwareUpdateClient) var softwareUpdateClient
 
     fileprivate struct UpdatesView<Content, Buttons>: View where Content: View, Buttons: View {
@@ -113,74 +115,93 @@ public struct SoftwareUpdateView: View {
 
     @ViewBuilder
     func displayNewVersion() -> some View {
-        UpdatesView("A new version of WhatSize is available!") {
-            VStack(spacing: 10) {
-                HStack {
-                    Text("WhatSize \(store.update.shortVersion) is now available. You have \(Bundle.main.appVersion.shortVersion). Would you like to download it now?")
-                        .font(.callout)
-                    Spacer()
-                }
-                HStack {
+        WithPerceptionTracking {
+            UpdatesView("A new version of WhatSize is available!") {
+                VStack(spacing: 10) {
+                    VStack(spacing: 0) {
+                        Text("WhatSize \(store.update.shortVersion) is now available. You have \(Bundle.main.appVersion.shortVersion). Would you like to install it now?")
+                            .font(.callout)
+                            .frame(height: 22)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        
+                        if !store.update.isFreeUpgrade, let upgradeURL = URL(string: store.update.upgradeStringURL) {
+                            HStack {
+                                Spacer()
+
+                                Text("Because of some very cool features this upgrade is not free.")
+                                    .foregroundColor(.red)
+                                    .font(.callout.weight(.semibold))
+                                
+                                Button(action: {
+                                    openURL(upgradeURL)
+                                }) {
+                                    Text("Learn more")
+                                        .padding(.horizontal, 6)
+                                }
+                                .disabled(store.inFlightLoadingURL)
+                                .controlSize(.small)
+                            }
+                            .frame(height: 22)
+                        }
+                    }
                     Text("Release Notes:")
                         .font(.callout.weight(.bold))
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            ZStack {
-                VStack {
-                    HStack {
+                ZStack {
+                    VStack {
                         Text("Fetching data ...")
                             .font(.callout)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ProgressView()
+                            .progressViewStyle(LinearProgressViewStyle())
+                            .opacity(store.inFlightLoadingURL ? 1.0 : 0.0)
                     }
-                    ProgressView()
-                        .progressViewStyle(LinearProgressViewStyle())
-                        .opacity(store.inFlightLoadingURL ? 1.0 : 0.0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing) // <-- Push to top right
+                    .padding(20)
+                    .opacity(store.inFlightLoadingURL ? 1.0 : 0.0)
+                    /**
+                     TODO: implement the dark mode support
+                     It should be done at the CSS for the notes.html
+                     */
+                    WebView(url: store.update.releaseNotesURL, onLoadComplete: {
+                        store.send(.setInFlightLoadingURL(false))
+                    })
+                    .modify { view in
+                        if #available(macOS 12.0, *) {
+                            view.background(.white.opacity(0.8))
+                        }
+                    }
+                    .border(.gray.opacity(0.4))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing) // <-- Push to top right
-                .padding(20)
-                
-                /**
-                 TODO: implement the dark mode support
-                 It should be done at the CSS for the notes.html
-                 */
-                WebView(url: store.update.releaseNotesURL, onLoadComplete: {
-                    store.send(.setInFlightLoadingURL(false))
-                })
-                //   .modify { view in
-                //       if #available(macOS 12.0, *) {
-                //           view.background(.white.opacity(0.8))
-                //       }
-                //   }
-                .border(.gray.opacity(0.4))
-            }
-        } buttons: {
-            HStack { // buttons
-                Button(action: { store.send(.skipThisVersion) }) {
-                    Text("Skip This Version")
-                        .padding(.horizontal, 6)
-                }
-                .disabled(store.inFlightLoadingURL)
-                Spacer()
+            } buttons: {
+                HStack { // buttons
+                    Button(action: { store.send(.skipThisVersion) }) {
+                        Text("Skip This Version")
+                            .padding(.horizontal, 6)
+                    }
+                    .disabled(store.inFlightLoadingURL)
+                    Spacer()
 
-                Button(action: { store.send(.remindMeLater) }) {
-                    Text("Remind Me Later")
-                        .padding(.horizontal, 6)
-                }
-                .disabled(store.inFlightLoadingURL)
-                .help("Will postpone checking for new week.")
+                    Button(action: { store.send(.remindMeLater) }) {
+                        Text("Remind Me Later")
+                            .padding(.horizontal, 6)
+                    }
+                    .disabled(store.inFlightLoadingURL)
+                    .help("Will postpone checking for new week.")
 
-                Button(action: { store.send(.downloadUpdate) }) {
-                    Text("Install Update")
-                        .padding(.horizontal, 6)
+                    Button(action: { store.send(.downloadUpdate) }) {
+                        Text("Install Update")
+                            .padding(.horizontal, 6)
+                    }
+                    .disabled(store.inFlightLoadingURL)
+                    .help("Will download the update.")
+                    .keyboardShortcut(.defaultAction)
                 }
-                .disabled(store.inFlightLoadingURL)
-                .help("Will download the update.")
-                .keyboardShortcut(.defaultAction)
             }
+            .frame(minWidth: 480, idealWidth: 480, maxWidth: 800)
+            .frame(minHeight: 380, idealHeight: 380, maxHeight: 600)
         }
-        .frame(minWidth: 480, idealWidth: 480, maxWidth: 800)
-        .frame(minHeight: 380, idealHeight: 380, maxHeight: 600)
     }
 
     @ViewBuilder
@@ -276,40 +297,38 @@ public struct SoftwareUpdateView: View {
 
     @ViewBuilder
     func uptoDate() -> some View {
-        UpdatesView("You’re up-to-date!") {
-            HStack {
+        WithPerceptionTracking {
+            UpdatesView("You’re up-to-date!") {
                 Text("WhatSize \(store.update.shortVersion) is currently the newest version available.")
                     .fixedSize(horizontal: false, vertical: true)
                     .font(.callout)
-                Spacer()
-            }
-        } buttons: {
-            HStack { // buttons
-                Spacer()
-                Button(action: { store.send(.showSettings) }) {
-                    Text("Settings")
-                        .padding(.horizontal, 6)
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } buttons: {
+                HStack { // buttons
+                    Spacer()
+                    Button(action: { store.send(.showSettings) }) {
+                        Text("Settings")
+                            .padding(.horizontal, 6)
+                    }
 
-                Button(action: { store.send(.cancelCheckForUpdates) }) {
-                    Text("OK")
-                        .padding(.horizontal, 6)
+                    Button(action: { store.send(.cancelCheckForUpdates) }) {
+                        Text("OK")
+                            .padding(.horizontal, 6)
+                    }
+                    .keyboardShortcut(.defaultAction)
                 }
-                .keyboardShortcut(.defaultAction)
             }
+            .frame(width: 380)
         }
-        .frame(width: 380)
     }
 
     @ViewBuilder
     func upgradeCompleted() -> some View {
         UpdatesView("Upgrade Completed.") {
-            HStack(spacing: 10) {
-                Text("WhatSize \(store.update.shortVersion) was just installed.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .font(.callout)
-                Spacer()
-            }
+            Text("WhatSize \(store.update.shortVersion) was just installed.")
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } buttons: {
             HStack { // buttons
                 Spacer()
@@ -325,13 +344,14 @@ public struct SoftwareUpdateView: View {
 
     public init(store: StoreOf<SoftwareUpdate>) {
         self.store = store
+        Log4swift[Self.self].info("")
     }
     
     public var body: some View {
         WithPerceptionTracking {
             VStack(spacing: 10) {
                 HStack(alignment: .top, spacing: 20) {
-                    Image(nsImage: softwareUpdateClient.appIconImage())
+                    Image(nsImage: softwareUpdateConfig.appIconImage())
                         .resizable()
                         .frame(width: 64, height: 64)
                         // .border(.yellow)
@@ -362,25 +382,34 @@ public struct SoftwareUpdateView: View {
 
 @MainActor
 fileprivate func newStore() -> StoreOf<SoftwareUpdate> {
-    Log4swift.configureCompactSettings()
+    var domain = UserDefaults.standard.volatileDomain(forName: "NSArgumentDomain")
+
+    domain["Log4swift.compactTimeStamp"] = "true"
+    domain["Log4swift.hideProcessID"] = "true"
+    domain["Log4swift.hideFileName"] = "true"
+    domain["Log4swift.hideSwiftTypeName"] = "false"
+    domain["Log4swift.hideFunctionName"] = "false"
+
+    UserDefaults.standard.setVolatileDomain(domain, forName: "NSArgumentDomain")
+    
+    // Log4swift.configureCompactSettings()
     Log4swift.configure(fileLogConfig: .none)
 
     prepareDependencies {
-        //        $0.softwareUpdateClient.websiteURL = { useTestServer in
-        //            guard let hostURLString = UserDefaults.standard.string(forKey: "AppDefaults.websiteURL"),
-        //                  let hostURL = URL(string: hostURLString)
-        //            else {
-        //                Log4swift["SoftwareUpdateView"].info(function: "websiteURL", "useTestServer: '\(useTestServer)'")
-        //                return URL(string: useTestServer ? "https://test.whatsizemac.com" : "https://www.whatsizemac.com")!
-        //            }
-        //            return hostURL
-        //        }
+        $0.softwareUpdateConfig = .liveValue
+        $0.softwareUpdateConfig.websiteURL = { useTestServer in
+            URL(string: useTestServer ? "https://test.whatsizemac.com" : "https://www.whatsizemac.com")!
+        }
+        $0.softwareUpdateConfig.jsonPrefix = {[
+            "software/whatsize8/release/update.json",
+            "software/whatsize9/release/update.json"
+        ]}
         /**
          Assumes whatsize8 is installed relative to us
          ~/Developer/git.id-design.com/spm/whatsize8
          ~/Developer/git.id-design.com/spm/idd-softwareupdate
          */
-        $0.softwareUpdateClient.appIconImage = {
+        $0.softwareUpdateConfig.appIconImage = {
             let fileURL = URL.init(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
@@ -393,6 +422,8 @@ fileprivate func newStore() -> StoreOf<SoftwareUpdate> {
             let data = try? Data.init(contentsOf: fileURL)
             return NSImage.init(data: data ?? Data()) ?? NSImage()
         }
+
+        $0.softwareUpdateClient = .liveValue
     }
 
     var state = SoftwareUpdate.State()
@@ -401,18 +432,45 @@ fileprivate func newStore() -> StoreOf<SoftwareUpdate> {
     /**
      Comment uncomment the following to see
      */
-    state.installStep = .downloadUpdate
-    state.installStep = .installAndRelaunch
-    state.installStep = .installUpgradeCompleted
-    state.installStep = .checkForUpdates
-    state.installStep = .uptoDate
-    state.installStep = .settings
-    state.installStep = .displayNewVersion
+//    state.installStep = .downloadUpdate
+//    state.installStep = .installAndRelaunch
+//    state.installStep = .installUpgradeCompleted
+//    state.installStep = .checkForUpdates
+//    state.installStep = .uptoDate
+//    state.installStep = .settings
+//    state.installStep = .displayNewVersion
 
+    Log4swift["SELF"].info("created ....")
     return Store(
         initialState: state,
         reducer: SoftwareUpdate.init
     )
+}
+
+fileprivate struct SoftwareUpdatePreview: View {
+    @State private var store: StoreOf<SoftwareUpdate> = newStore()
+
+    init() {
+        Log4swift[Self.self].info("")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SoftwareUpdateView(store: store)
+                .frame(width: 640, height: 480)
+                .border(.yellow)
+                .padding()
+            Divider()
+            HStack {
+                Spacer()
+                Button(action: { store.send(.checkForUpdates) }) {
+                    Text("Check for Updates")
+                }
+            }
+            .frame(height: 28)
+            .padding()
+        }
+    }
 }
 
 /**
@@ -420,23 +478,11 @@ fileprivate func newStore() -> StoreOf<SoftwareUpdate> {
  but here you will need to extra configure the dependency
  */
 #Preview("SoftwareUpdateView - Light") {
-    let store = newStore()
-
-    return SoftwareUpdateView(store: store)
-        .onAppear(perform: {
-            Log4swift["SoftwareUpdateView"].info("onAppear")
-            store.send(.appDidStart)
-        })
+    SoftwareUpdatePreview()
         .preferredColorScheme(.light)
 }
 
 #Preview("SoftwareUpdateView - Dark") {
-    let store = newStore()
-
-    return SoftwareUpdateView(store: store)
-        .onAppear(perform: {
-            Log4swift["SoftwareUpdateView"].info("onAppear")
-            store.send(.appDidStart)
-        })
+    SoftwareUpdatePreview()
         .preferredColorScheme(.dark)
 }

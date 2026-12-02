@@ -58,8 +58,9 @@ struct WebView: NSViewRepresentable {
             return
         }
 
-        let request = URLRequest(url: url)
-        Log4swift[Self.self].info("url: '\(url.absoluteString)'")
-        webView.load(request)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            Log4swift[Self.self].info("url: '\(url.absoluteString)'")
+            webView.load(URLRequest(url: url))
+        }
     }
 }
