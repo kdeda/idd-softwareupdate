@@ -96,6 +96,7 @@ public struct SoftwareUpdate: Sendable {
         case downloadUpdate
     }
 
+    @Dependency(\.softwareUpdateConfig) var softwareUpdateConfig
     @Dependency(\.softwareUpdateClient) var softwareUpdateClient
 
     public init() {
@@ -131,28 +132,32 @@ public struct SoftwareUpdate: Sendable {
         Reduce { state, action in
             switch action {
             case .appDidStart:
-                // DEDA DEBUG
-                // this is real code that gets called after the app is upgraded and relaunched
-                if let downloadRootURL = UserDefaults.standard.string(forKey: "installUpgradeCompleted") {
-                    return .send(.installUpgradeCompleted(downloadRootURL))
-                }
-                if UpdateInfo.checkForUpdatesAutomatically {
-                    return .send(.checkForUpdates)
-                }
-                return .send(.checkForUpdatesInBackgroundOnce)
+//                // DEDA DEBUG
+//                // this is real code that gets called after the app is upgraded and relaunched
+//                if let downloadRootURL = UserDefaults.standard.string(forKey: "installUpgradeCompleted") {
+//                    return .send(.installUpgradeCompleted(downloadRootURL))
+//                }
+//                if UpdateInfo.checkForUpdatesAutomatically {
+//                    return .send(.checkForUpdates)
+//                }
+//                return .send(.checkForUpdatesInBackgroundOnce)
+                return .none
 
             case .checkForUpdatesInBackgroundOnce:
                 // this should alwyas run and do nothing if we have ui up
                 let isInteracting = state.installStep != .none
                 let shouldCheck = state.settings.shouldCheckForUpdates
                 let useTestServer = state.useTestServer
-                let frequency = softwareUpdateClient.backgroundFrequency(state.optionPressed)
+                let frequency = softwareUpdateConfig.backgroundFrequency(state.optionPressed)
 
                 // Log4swift[Self.self].info(".checkForUpdatesInBackgroundOnce: state.settings: '\(state.settings)'")
                 Log4swift[Self.self].info(".checkForUpdatesInBackgroundOnce: frequency: '\(state.settings.updateInterval.name)' lastCheck: '\(state.settings.lastCheckString) 'nextCheck: '\(state.settings.nextCheckDate.stringWithDateFormatter(Settings.dateFormatter))' isInteracting: '\(isInteracting)' shouldCheck: '\(shouldCheck)'")
                 return .run { send in
                     if !isInteracting && shouldCheck {
-                        if let update = await softwareUpdateClient.checkForUpdates(useTestServer) {
+                        let updates = await softwareUpdateClient.checkForUpdates(useTestServer)
+
+                        if var update = updates.first, !update.isFreeUpgrade {
+                            update.isFreeUpgrade = softwareUpdateConfig.isFreeUpgrade(update)
                             await send(.checkForUpdatesDidEnd(update, isBackground: true))
                             return
                         }
@@ -173,11 +178,16 @@ public struct SoftwareUpdate: Sendable {
                 let flags = MainActor.assumeIsolated {
                     NSApplication.shared.currentEvent?.modifierFlags ?? NSEvent.ModifierFlags(rawValue: 0)
                 }
-                state.useTestServer = flags.contains([.option, .command])
-                if flags.contains([.option]) {
-                    // option click, we will always trigger the need for upgrade
-                    Log4swift[Self.self].info(".checkForUpdates option click path ... useTestServer: '\(state.useTestServer)'")
-                    state.optionPressed = true
+
+                if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == nil {
+                    // ignore this in preview builds
+                    //
+                    state.useTestServer = flags.contains([.option, .command])
+                    if flags.contains([.option]) {
+                        // option click, we will always trigger the need for upgrade
+                        Log4swift[Self.self].info(".checkForUpdates option click path ... useTestServer: '\(state.useTestServer)'")
+                        state.optionPressed = true
+                    }
                 }
 
                 if UpdateInfo.installUpdateDebug {
@@ -197,8 +207,10 @@ public struct SoftwareUpdate: Sendable {
                     Task.cancel(id: CancelID.checkForUpdatesInBackgroundOnce)
                     await send(.delegate(.started))
                     try? await Task.sleep(nanoseconds: .nanoseconds(milliseconds: 1250))
-                    
-                    if let update = await softwareUpdateClient.checkForUpdates(useTestServer) {
+
+                    let updates = await softwareUpdateClient.checkForUpdates(useTestServer)
+                    if var update = updates.first, !update.isFreeUpgrade {
+                        update.isFreeUpgrade = softwareUpdateConfig.isFreeUpgrade(update)
                         await send(.checkForUpdatesDidEnd(update, isBackground: false))
                         return
                     }
@@ -214,8 +226,8 @@ public struct SoftwareUpdate: Sendable {
                 }
 
             case let .checkForUpdatesDidEnd(update, isBackground):
-                let buildNumber = softwareUpdateClient.appBuildNumber(state.optionPressed)
-                let shortVersion = softwareUpdateClient.appShortVersion()
+                let buildNumber = softwareUpdateConfig.appBuildNumber(state.optionPressed)
+                let shortVersion = softwareUpdateConfig.appShortVersion()
 
                 Log4swift[Self.self].info(".checkForUpdatesDidEnd update: '\(update.buildNumber)','\(update.shortVersion)', app: '\(buildNumber)','\(shortVersion)', datePublished: '\(update.datePublished)', downloadByteCount: '\(update.downloadByteCount.decimalFormatted)', isBackground: '\(isBackground ? "yuup" : "noop")'")
 
@@ -232,6 +244,7 @@ public struct SoftwareUpdate: Sendable {
                             Log4swift[Self.self].info(".checkForUpdatesDidEnd skipVersion: '\(state.settings.skipVersion)'")
                         } else {
                             state.inFlightLoadingURL = true
+                            Log4swift[Self.self].info(".state.inFlightLoadingURL: '\(state.inFlightLoadingURL)'")
                             state.installStep = .displayNewVersion // onto the next step
                             return .send(.delegate(.started)) // become visible
                         }
@@ -253,6 +266,7 @@ public struct SoftwareUpdate: Sendable {
                 return .none
 
             case let .setInFlightLoadingURL(newValue):
+                Log4swift[Self.self].info("setInFlightLoadingURL: \(newValue)")
                 state.inFlightLoadingURL = newValue
                 return .none
 
@@ -334,7 +348,7 @@ public struct SoftwareUpdate: Sendable {
             case .installAndRelaunch:
                 state.alert = .init(
                     title: { TextState("This will install version \(state.update.shortVersion)") },
-                    message: { TextState("The new version of WhatSize should restart in a second or two.") },
+                    message: { TextState("The new version of \(UpdateInfo.appName) should restart in a second or two.") },
                     actions: {
                         ButtonState(action: .installAndRelaunch) {
                             TextState("OK")
